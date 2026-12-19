@@ -8,6 +8,7 @@ class Local(models.Model):
     descricao = models.TextField("descricao", blank=True)
     endereco = models.CharField("endereco", max_length=255)
     ativo = models.BooleanField("ativo", default=True)
+    agenda_intervalos = models.BooleanField("agenda por intervalos", default=False, editable=False)
 
     criado_em = models.DateTimeField("criado em", auto_now_add=True)
     atualizado_em = models.DateTimeField("atualizado em", auto_now=True)

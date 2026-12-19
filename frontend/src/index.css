@@ -1,1 +1,93 @@
 @import "tailwindcss";
+
+:root {
+  --brand: #0f5e4c;
+  --brand-hover: #0b4a3c;
+  --brand-hover-fg: #ffffff;
+  --brand-text: #0f5e4c;
+  --brand-soft: #ecf5f3;
+  --brand-border: #c5e1da;
+  --brand-focus: #0f5e4c;
+  --brand-fg: #ffffff;
+
+  --surface-canvas: #f6f6f3;
+  --surface-sidebar: #f0efe9;
+  --surface-card: #ffffff;
+  --border-hairline: #e3e2dc;
+  --border-strong: #cfcec6;
+}
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--surface-canvas);
+    color: #18181b;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Instrument Sans', 'Plus Jakarta Sans', -apple-system, sans-serif;
+    letter-spacing: -0.015em;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Utilitarios ligados a marca white-label do cliente */
+.bg-brand {
+  background-color: var(--brand);
+  color: var(--brand-fg);
+}
+
+.bg-brand:hover:not(:disabled) {
+  background-color: var(--brand-hover);
+  color: var(--brand-hover-fg);
+}
+
+.bg-brand-soft {
+  background-color: var(--brand-soft);
+}
+
+.text-brand {
+  color: var(--brand-text);
+}
+
+.border-brand {
+  border-color: var(--brand-focus);
+}
+
+.border-brand-soft {
+  border-color: var(--brand-border);
+}
+
+.ring-brand:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--brand-border);
+  border-color: var(--brand-focus);
+}
+
+/* Scrollbar discreta */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d4d3cb;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a8a79e;
+}

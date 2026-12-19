@@ -48,3 +48,10 @@ export async function listarHorariosDisponiveis(
   })
   return resposta
 }
+
+export async function listarHorariosPorLocal(localId: number): Promise<HorarioDisponivel[]> {
+  const { data } = await api.get<HorarioDisponivel[]>('/horarios/', {
+    params: { local: localId },
+  })
+  return data
+}

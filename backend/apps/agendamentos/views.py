@@ -29,6 +29,12 @@ class HorarioAgendamentoViewSet(
     serializer_class = HorarioAgendamentoSerializer
     filterset_fields = ["local", "disponivel"]
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.request.query_params.get("disponivel", "").lower() in {"1", "true"}:
+            return qs.filter(local__agenda_intervalos=False)
+        return qs
+
     @action(detail=False, methods=["post"], url_path="gerar-grade")
     def gerar_grade(self, request):
         entrada = GerarGradeSerializer(data=request.data)
@@ -91,13 +97,19 @@ class AtendimentoViewSet(
     entra depois como uma action dedicada.
     """
 
-    queryset = Atendimento.objects.select_related("cliente", "local", "tipo", "horario").all()
+    queryset = Atendimento.objects.select_related("cliente", "local", "tipo", "horario", "reserva_intervalo")
     filterset_class = AtendimentoFilter
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     # `?ordering=data_hora` (mais antigo primeiro) ou `?ordering=-data_hora`
     # (mais recente primeiro, default — igual ao `ordering` do model).
     ordering_fields = ["data_hora"]
     ordering = ["-data_hora"]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.action in ("list", "indicadores"):
+            return qs.filter(reserva_intervalo__isnull=True)
+        return qs
 
     def get_serializer_class(self):
         if self.action == "create":

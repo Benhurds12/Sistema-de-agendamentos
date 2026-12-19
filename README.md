@@ -7,7 +7,7 @@ Aplicação web para gerenciamento de agendamentos de serviços: cadastro de cli
 - **Backend**: Python 3.13 + Django 5 + Django REST Framework
 - **Frontend**: React + TypeScript + Vite + Tailwind CSS
 - **Banco de dados**: PostgreSQL (via Docker)
-- **Testes**: pytest + pytest-django (59 testes automatizados no backend)
+- **Testes**: pytest e pytest-django no backend, com verificações de regressão no frontend
 
 ## Estrutura do projeto
 
@@ -43,11 +43,14 @@ Na raiz do projeto:
 docker compose up --build
 ```
 
-Isso sobe **os três serviços** (PostgreSQL, backend, frontend), já aplica as migrations e cria o usuário padrão de avaliação automaticamente. Não precisa instalar Python, Node, nem configurar nenhum `.env` — os containers já vêm com as variáveis necessárias.
+Isso sobe **os três serviços** (PostgreSQL, backend e frontend) e aplica as migrations. Crie uma conta local para entrar no painel:
+
+```bash
+docker compose exec backend python manage.py createsuperuser
+```
 
 - Frontend: `http://localhost:5173`
 - API: `http://localhost:8000/api/`
-- Login: usuário `admin`, senha `admin123`
 
 Para parar: `Ctrl+C` ou, em outro terminal, `docker compose down` (adicione `-v` se quiser apagar também os dados do banco).
 
@@ -134,15 +137,13 @@ Variável de ambiente relevante (`frontend/.env`):
 |---|---|
 | `VITE_API_URL` | URL base da API (padrão: `http://localhost:8000/api`) |
 
-## Fluxo de uso
+## Fluxo de uso local
 
-1. Acesse `http://localhost:5173` e faça login com o usuário padrão: **`admin`** / **`admin123`** (criado no passo anterior via `criar_usuario_padrao`).
-2. Cadastre ao menos um **Cliente**, um **Local** e um **Tipo de Atendimento**.
-3. Em **Gerar Grade**, selecione o local, o intervalo de data/hora e a duração do atendimento — o sistema cria automaticamente a quantidade máxima de horários completos que cabem no intervalo. Marque "Gerar apenas em dias úteis" para pular sábados e domingos automaticamente.
-4. Em **Novo Agendamento**, escolha local → data → horário disponível, o cliente e o tipo de atendimento.
-5. Em **Agendamentos**, acompanhe a listagem com filtros, indicadores e altere o status de cada atendimento (Pendente → Realizado / Cancelado / Não compareceu).
+Abra `http://localhost:5173` e entre com um operador cadastrado. Para experimentar sem acessar a API, selecione **Modo Vitrine** na tela de login. A vitrine usa dados fictícios na sessão.
 
-## Decisões de projeto
+Em uma instalação nova, cadastre um **Local** e um **Tipo de Atendimento** e siga o fluxo de reservas por intervalo abaixo. Para unidades que ainda usam a grade, cadastre o **Cliente**, gere os horários em **Gerar Grade** e use **Novo Agendamento**. Acompanhe o atendimento em **Agendamentos** no menu da grade.
+
+## Decisões de projeto da grade legada
 
 O enunciado do teste deixa alguns comportamentos em aberto. As decisões tomadas, e o porquê, estão registradas aqui:
 
@@ -157,6 +158,27 @@ O enunciado do teste deixa alguns comportamentos em aberto. As decisões tomadas
 - **A duração do Tipo de Atendimento é independente da duração da grade.** O enunciado apresenta os dois campos em seções separadas (cadastro do tipo vs. geração de grade) sem deixar claro se um deveria derivar do outro. Essa dúvida foi confirmada diretamente com o Janio (autor do teste): a duração do tipo de atendimento não deve ser considerada na geração/ocupação da grade — ela existe apenas como informação do cadastro, não é usada em nenhum cálculo. Um agendamento sempre ocupa **exatamente um horário da grade**, com a duração que a grade foi gerada — nunca a duração cadastrada no tipo. Exemplo prático: um "Tipo de Atendimento" cadastrado com 60 minutos de duração, usado numa grade gerada com slots de 30 minutos, ocupa um único slot de 30 minutos; o campo de 60 minutos do tipo não altera isso em nada, é só informativo. Implementar o contrário (o tipo "reservar" múltiplos slots ou redimensionar o horário) foi considerado e descartado por aumentar bastante a complexidade (ocupação de slots consecutivos, conflitos ao gerar grade com slots menores que algum tipo, etc.) sem que o enunciado pedisse isso.
 
 Em geral, na dúvida entre uma solução simples e uma mais "completa" mas não pedida pelo enunciado, optou-se pela simples (ver também: cancelamento não libera horário, sobreposição de grade rejeitada por completo em vez de parcial) — e, como no caso acima, pontos genuinamente ambíguos foram esclarecidos diretamente com o Janio em vez de resolvidos por suposição. Fica a mesma recomendação para qualquer novo item da lista de melhorias futuras: alinhar o comportamento esperado com o cliente antes de implementar, em vez de assumir.
+
+## Agenda de reservas por intervalo
+
+1. No painel, abra **Recursos & Bloqueios** e cadastre um profissional ou espaço em uma unidade. Configure o expediente e os serviços.
+2. Em **Configurações da Marca**, publique a identidade e abra o endereço do portal publicado. A equipe acompanha os agendamentos em **Agenda de reservas**.
+3. Na agenda, a equipe pode criar reservas internas, remarcar ou cancelar. Um cancelamento libera a vaga e preserva o histórico. Horários e bloqueios seguem o fuso da organização.
+
+Uma unidade sem atendimentos futuros na grade pode ativar o motor por intervalo. Se ainda houver compromissos legados, escolha o recurso que realmente assumirá os atendimentos daquela unidade e simule a migração. Os IDs são os de **Locais** e **Recursos** na API.
+
+```bash
+python manage.py migrar_agenda_intervalos --local 1 --recurso 2
+python manage.py migrar_agenda_intervalos --local 1 --recurso 2 --confirmar
+```
+
+Use o segundo comando quando todos os atendimentos pendentes dessa unidade pertencerem ao recurso escolhido. A simulação e o corte verificam se o recurso atende aos serviços desses agendamentos. A migração mantém os intervalos e vínculos originais, com comprovantes acessíveis até o fim de cada reserva. Se houver sobreposição com uma reserva ou um bloqueio já existente, a operação é revertida. Depois do corte, novas reservas da unidade passam pela agenda por intervalo.
+
+Para uma unidade com legado, faça backup antes do corte. O rollback do schema recusa remover o vínculo enquanto houver reservas já migradas. Para voltar ao motor anterior, restaure um backup pré-corte e avalie as reservas criadas desde então antes de reabrir a agenda.
+
+O Compose de desenvolvimento mantém os logotipos no volume `backend_media`. Em hospedagem com réplica única, monte armazenamento persistente no `MEDIA_ROOT`. Com múltiplas réplicas, use mídia compartilhada. Encaminhe `/api/` e `/media/organizacao/logos/` à API e configure o fallback do React Router para links diretos como `/agendar/<slug>`.
+
+Quando um proxy confiável termina TLS, configure `TRUST_PROXY_HEADERS=True` somente se ele substituir `X-Forwarded-Proto` e o backend estiver acessível aos clientes por esse proxy. Se também substituir `X-Forwarded-Host` pelo host público autorizado, configure `USE_X_FORWARDED_HOST=True`. Informe os hosts de publicação em `ALLOWED_HOSTS` e as origens adicionais de formulários autenticados em `CSRF_TRUSTED_ORIGINS` com esquema HTTPS.
 
 ## Principais endpoints da API
 
@@ -173,6 +195,20 @@ GET    /api/atendimentos/?status=&local=&tipo=&cliente_nome=
 POST   /api/atendimentos/
 PATCH  /api/atendimentos/{id}/status/
 GET    /api/atendimentos/indicadores/?status=&local=&tipo=&cliente_nome=
+
+GET/PATCH /api/organizacao/
+GET/POST  /api/recursos/
+GET/POST  /api/reservas/
+GET       /api/reservas/?data=&local=&recurso=&contato_nome=&status=&limit=25&offset=0
+GET       /api/reservas/disponibilidade/
+POST      /api/reservas/{id}/remarcar/
+POST      /api/reservas/{id}/cancelar/
+GET       /api/publico/marca/
+GET       /api/publico/{slug}/config/
+GET       /api/publico/{slug}/disponibilidade/
+POST      /api/publico/{slug}/reservas/
+GET       /api/publico/{slug}/reservas/{token}/
+POST      /api/publico/{slug}/reservas/{token}/cancelar/
 ```
 
 ## Excluindo horários gerados por engano (feriado, fim de semana etc.)
@@ -207,7 +243,7 @@ Rodando via Docker, prefixe qualquer um desses comandos com `docker compose exec
 
 ## Testes automatizados
 
-O backend possui 82 testes automatizados (pytest) cobrindo: CRUDs de cadastro (incluindo edição), geração de grade (quantidade de slots, validações, sobreposição), consulta de disponibilidade, criação de agendamento (incluindo proteção contra concorrência), transições de status (incluindo reabertura de cancelamento) e filtros/ordenação/indicadores da listagem.
+No `backend/`, execute `python -m pytest apps/` com PostgreSQL disponível. A suíte cobre cadastros, grade legada, reservas por intervalo, concorrência, fusos, migrações e portal público. No `frontend/`, execute `npm test` para rodar as regressões de sessão, demonstração, marca e fuso.
 
 ## Melhorias futuras (fora do escopo desta entrega)
 
@@ -237,7 +273,7 @@ Legenda:  LIVRE = disponível   OCUPADO = agendado (pendente/realizado)
 
 ### Paginação nas listagens
 
-As listagens (`/api/clientes/`, `/api/locais/`, `/api/atendimentos/` etc.) hoje retornam todos os registros de uma vez. O Django REST Framework já oferece paginação pronta (`PageNumberPagination`), mas adotá-la muda o formato de resposta de todos os endpoints de listagem (de array direto para um envelope com `count`/`next`/`previous`/`results`), exigindo ajustes tanto nos testes do backend quanto na camada de API do frontend. Não é necessário no volume de dados de um teste técnico, mas seria o próximo passo natural em caso de crescimento real da base.
+`/api/reservas/` aceita paginação opcional por `limit` e `offset`. Com `limit`, responde com `count`, `next`, `previous` e `results`. A resposta sem `limit` é um array. Os cadastros e a grade legada também retornam arrays.
 
 ### Remover horários livres de um dia (feriados)
 

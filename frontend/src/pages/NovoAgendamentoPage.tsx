@@ -1,30 +1,29 @@
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { criarAtendimento } from '../api/atendimentos'
 import { listarClientes } from '../api/clientes'
-import { listarLocais } from '../api/locais'
-import { listarTiposAtendimento } from '../api/tiposAtendimento'
+import { extrairErrosDeCampo, primeiraMensagemDeErro, type ErrosDeCampo } from '../api/errors'
 import {
   listarDatasDisponiveis,
   listarHorariosDisponiveis,
   type HorarioDisponivel,
 } from '../api/horarios'
-import { criarAtendimento } from '../api/atendimentos'
-import { extrairErrosDeCampo, type ErrosDeCampo } from '../api/errors'
-
-function formatarData(dataISO: string): string {
-  const [ano, mes, dia] = dataISO.split('-')
-  return `${dia}/${mes}/${ano}`
-}
-
-function formatarHora(horarioISO: string): string {
-  return new Date(horarioISO).toLocaleTimeString('pt-BR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
+import { listarLocais } from '../api/locais'
+import { listarTiposAtendimento } from '../api/tiposAtendimento'
+import { BrandMark } from '../components/BrandMark'
+import { CheckIcon } from '../components/Icons'
+import { useBrand } from '../context/BrandContext'
+import {
+  AGENDA_TIME_ZONE_LABEL,
+  formatarHoraAgenda,
+  horaNumericaAgenda,
+  rotuloDiaCurtoYYYYMMDD,
+} from '../utils/agendaTime'
 
 export function NovoAgendamentoPage() {
   const queryClient = useQueryClient()
+  const { brand, vocabulario } = useBrand()
 
   const [clienteId, setClienteId] = useState('')
   const [tipoId, setTipoId] = useState('')
@@ -55,7 +54,11 @@ export function NovoAgendamentoPage() {
   const criarMutation = useMutation({
     mutationFn: criarAtendimento,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['atendimentos'] })
+      void queryClient.invalidateQueries({ queryKey: ['atendimentos'] })
+      void queryClient.invalidateQueries({ queryKey: ['indicadores'] })
+      void queryClient.invalidateQueries({ queryKey: ['datas-disponiveis'] })
+      void queryClient.invalidateQueries({ queryKey: ['horarios-disponiveis'] })
+      void queryClient.invalidateQueries({ queryKey: ['horarios'] })
       setSucesso(true)
       setErros({})
       setClienteId('')
@@ -67,7 +70,14 @@ export function NovoAgendamentoPage() {
     },
     onError: (erro) => {
       setSucesso(false)
-      setErros(extrairErrosDeCampo(erro))
+      const normalizados = extrairErrosDeCampo(erro)
+      setErros(normalizados)
+      // Se o slot ficou indisponivel durante a selecao, limpa e atualiza a grade disponivel
+      if (normalizados.horario) {
+        setHorarioId('')
+        void queryClient.invalidateQueries({ queryKey: ['datas-disponiveis', localId] })
+        void queryClient.invalidateQueries({ queryKey: ['horarios-disponiveis', localId, data] })
+      }
     },
   })
 
@@ -75,11 +85,14 @@ export function NovoAgendamentoPage() {
     setLocalId(novoLocalId)
     setData('')
     setHorarioId('')
+    setSucesso(false)
+    setErros({})
   }
 
   function handleDataChange(novaData: string) {
     setData(novaData)
     setHorarioId('')
+    setErros({})
   }
 
   function handleSubmit(event: FormEvent) {
@@ -87,7 +100,7 @@ export function NovoAgendamentoPage() {
     setSucesso(false)
 
     if (!clienteId || !tipoId || !localId || !horarioId) {
-      setErros({ nao_campo: ['Preencha todos os campos obrigatorios.'] })
+      setErros({ nao_campo: ['Preencha todos os campos obrigatórios para confirmar.'] })
       return
     }
 
@@ -101,167 +114,387 @@ export function NovoAgendamentoPage() {
   }
 
   const clientesAtivos = (clientesQuery.data ?? []).filter((c) => c.ativo)
-  const locaisAtivos = (locaisQuery.data ?? []).filter((l) => l.ativo)
+  const locaisAtivos = (locaisQuery.data ?? []).filter((l) => l.ativo && !l.agenda_intervalos)
   const tiposAtivos = (tiposQuery.data ?? []).filter((t) => t.ativo)
   const datas = datasQuery.data ?? []
   const horarios = horariosQuery.data ?? []
 
+  const horariosPorTurno = useMemo(() => {
+    const manha: HorarioDisponivel[] = []
+    const tarde: HorarioDisponivel[] = []
+    const noite: HorarioDisponivel[] = []
+    for (const h of horariosQuery.data ?? []) {
+      const hora = horaNumericaAgenda(h.inicio)
+      if (hora < 12) manha.push(h)
+      else if (hora < 18) tarde.push(h)
+      else noite.push(h)
+    }
+    return [
+      { rotulo: 'Manhã', lista: manha },
+      { rotulo: 'Tarde', lista: tarde },
+      { rotulo: 'Noite', lista: noite },
+    ].filter((g) => g.lista.length > 0)
+  }, [horariosQuery.data])
+
+  const clienteSel = clientesAtivos.find((c) => String(c.id) === clienteId)
+  const localSel = locaisAtivos.find((l) => String(l.id) === localId)
+  const tipoSel = tiposAtivos.find((t) => String(t.id) === tipoId)
+  const horarioSel = horarios.find((h) => String(h.id) === horarioId)
+
   return (
-    <div className="max-w-xl space-y-6">
-      <h1 className="text-xl font-semibold text-slate-800">Novo Agendamento</h1>
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-2xl font-semibold text-zinc-900">
+          {vocabulario.novoAgendamento}
+        </h1>
+        <p className="mt-0.5 text-sm text-zinc-500">
+          Selecione {vocabulario.localSingular.toLowerCase()}, escolha uma data com vaga e reserve um
+          horário livre · <span className="text-xs text-zinc-400">{AGENDA_TIME_ZONE_LABEL}</span>
+        </p>
+      </div>
 
-      <form
-        onSubmit={handleSubmit}
-        className="space-y-5 rounded-lg border border-slate-200 bg-white p-6"
-      >
-        <label className="block text-sm">
-          <span className="mb-1 block font-medium text-slate-700">Cliente</span>
-          <select
-            value={clienteId}
-            onChange={(e) => setClienteId(e.target.value)}
-            required
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400"
+      {sucesso && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <CheckIcon className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+            <span>
+              {vocabulario.agendamentoSingular} registrado com sucesso e horário reservado na grade.
+            </span>
+          </div>
+          <Link
+            to="/agendamentos"
+            className="text-xs font-semibold underline hover:text-emerald-950"
           >
-            <option value="" disabled>
-              {clientesQuery.isLoading ? 'Carregando clientes...' : 'Selecione um cliente'}
-            </option>
-            {clientesAtivos.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.nome}
-              </option>
-            ))}
-          </select>
-        </label>
+            Ver na agenda →
+          </Link>
+        </div>
+      )}
 
-        <label className="block text-sm">
-          <span className="mb-1 block font-medium text-slate-700">Tipo de atendimento</span>
-          <select
-            value={tipoId}
-            onChange={(e) => setTipoId(e.target.value)}
-            required
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400"
-          >
-            <option value="" disabled>
-              {tiposQuery.isLoading ? 'Carregando tipos...' : 'Selecione um tipo'}
-            </option>
-            {tiposAtivos.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.nome} ({t.duracao_minutos} min)
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {/* Passo 1: local */}
-        <label className="block text-sm">
-          <span className="mb-1 block font-medium text-slate-700">1. Local</span>
-          <select
-            value={localId}
-            onChange={(e) => handleLocalChange(e.target.value)}
-            required
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400"
-          >
-            <option value="" disabled>
-              {locaisQuery.isLoading ? 'Carregando locais...' : 'Selecione um local'}
-            </option>
-            {locaisAtivos.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.nome}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {/* Passo 2: data, so aparece apos escolher local */}
-        {localId && (
-          <label className="block text-sm">
-            <span className="mb-1 block font-medium text-slate-700">2. Data</span>
-            {datasQuery.isLoading ? (
-              <p className="text-sm text-slate-500">Carregando datas disponiveis...</p>
-            ) : datas.length === 0 ? (
-              <p className="text-sm text-amber-600">
-                Nenhuma data com horario disponivel para este local.
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-5 lg:col-span-8">
+          <section className="space-y-5 rounded-lg border border-[#e3e2dc] bg-white p-6">
+            <div className="border-b border-[#efeee9] pb-3">
+              <p className="font-mono-num text-[11px] font-semibold uppercase tracking-wider text-brand">
+                Etapa 01 · Disponibilidade
               </p>
-            ) : (
+              <h2 className="font-display mt-0.5 text-base font-semibold text-zinc-900">
+                {vocabulario.localSingular}, data e horário livre
+              </h2>
+            </div>
+
+            <label className="block text-sm">
+              <span className="mb-1.5 block text-xs font-medium text-zinc-700">
+                {vocabulario.localSingular}
+              </span>
               <select
-                value={data}
-                onChange={(e) => handleDataChange(e.target.value)}
+                value={localId}
+                onChange={(e) => handleLocalChange(e.target.value)}
                 required
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400"
+                className="ring-brand w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
               >
                 <option value="" disabled>
-                  Selecione uma data
+                  {locaisQuery.isLoading
+                    ? 'Carregando opções...'
+                    : `Selecione ${vocabulario.localSingular.toLowerCase()}`}
                 </option>
-                {datas.map((d) => (
-                  <option key={d.data} value={d.data}>
-                    {formatarData(d.data)} ({d.total_horarios} horario
-                    {d.total_horarios > 1 ? 's' : ''} disponivel
-                    {d.total_horarios > 1 ? 'is' : ''})
+                {locaisAtivos.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.nome}
                   </option>
                 ))}
               </select>
-            )}
-          </label>
-        )}
+            </label>
 
-        {/* Passo 3: horario, so aparece apos escolher data */}
-        {localId && data && (
-          <fieldset className="block text-sm">
-            <legend className="mb-2 font-medium text-slate-700">3. Horario</legend>
-            {horariosQuery.isLoading ? (
-              <p className="text-sm text-slate-500">Carregando horarios disponiveis...</p>
-            ) : horarios.length === 0 ? (
-              <p className="text-sm text-amber-600">Nenhum horario disponivel nesta data.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {horarios.map((h: HorarioDisponivel) => (
-                  <button
-                    key={h.id}
-                    type="button"
-                    onClick={() => setHorarioId(String(h.id))}
-                    className={`rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
-                      horarioId === String(h.id)
-                        ? 'border-slate-900 bg-slate-900 text-white'
-                        : 'border-slate-300 text-slate-700 hover:border-slate-400'
-                    }`}
+            {localId && (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-zinc-700">Datas com horários disponíveis</p>
+                {datasQuery.isLoading ? (
+                  <p className="text-xs text-zinc-500">Consultando disponibilidade...</p>
+                ) : datasQuery.isError ? (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
                   >
-                    {formatarHora(h.inicio)}
-                  </button>
-                ))}
+                    <span>{primeiraMensagemDeErro(datasQuery.error)}</span>
+                    <button
+                      type="button"
+                      onClick={() => void datasQuery.refetch()}
+                      className="font-semibold underline"
+                    >
+                      Tentar novamente
+                    </button>
+                  </div>
+                ) : datas.length === 0 ? (
+                  <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    Nenhuma data com horário livre encontrada para este local.{' '}
+                    <Link to="/grade" className="font-semibold underline">
+                      Gerar nova grade →
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Datas disponíveis">
+                    {datas.map((d) => {
+                      const { semana, diaMes } = rotuloDiaCurtoYYYYMMDD(d.data)
+                      const ativa = data === d.data
+                      return (
+                        <button
+                          key={d.data}
+                          type="button"
+                          aria-pressed={ativa}
+                          onClick={() => handleDataChange(d.data)}
+                          className={`flex min-w-[82px] flex-col items-center rounded-md border px-3 py-2 text-center transition-colors ${
+                            ativa
+                              ? 'border-brand bg-brand'
+                              : 'border-[#e3e2dc] bg-[#fafaf8] text-zinc-800 hover:border-zinc-300 hover:bg-white'
+                          }`}
+                        >
+                          <span
+                            className={`text-[10px] font-medium uppercase ${
+                              ativa ? 'opacity-85' : 'text-zinc-500'
+                            }`}
+                          >
+                            {semana}
+                          </span>
+                          <span className="font-mono-num text-sm font-semibold">{diaMes}</span>
+                          <span
+                            className={`text-[10px] ${ativa ? 'opacity-85' : 'text-zinc-500'}`}
+                          >
+                            {d.total_horarios} {d.total_horarios > 1 ? 'vagas' : 'vaga'}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             )}
-          </fieldset>
-        )}
 
-        <label className="block text-sm">
-          <span className="mb-1 block font-medium text-slate-700">Observacoes (opcional)</span>
-          <textarea
-            value={descricao}
-            onChange={(e) => setDescricao(e.target.value)}
-            rows={2}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400"
-          />
-        </label>
+            {localId && data && (
+              <div className="space-y-3 border-t border-[#efeee9] pt-4">
+                <p className="text-xs font-medium text-zinc-700">Horários livres nesta data</p>
+                {horariosQuery.isLoading ? (
+                  <p className="text-xs text-zinc-500">Carregando horários...</p>
+                ) : horariosQuery.isError ? (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
+                  >
+                    <span>{primeiraMensagemDeErro(horariosQuery.error)}</span>
+                    <button
+                      type="button"
+                      onClick={() => void horariosQuery.refetch()}
+                      className="font-semibold underline"
+                    >
+                      Tentar novamente
+                    </button>
+                  </div>
+                ) : horarios.length === 0 ? (
+                  <p className="text-xs text-amber-700">Nenhum horário livre restante neste dia.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {horariosPorTurno.map((grupo) => (
+                      <div key={grupo.rotulo} className="space-y-1.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                          {grupo.rotulo}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {grupo.lista.map((h) => {
+                            const selecionado = horarioId === String(h.id)
+                            return (
+                              <button
+                                key={h.id}
+                                type="button"
+                                aria-pressed={selecionado}
+                                onClick={() => setHorarioId(String(h.id))}
+                                className={`font-mono-num rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                                  selecionado
+                                    ? 'border-brand bg-brand'
+                                    : 'border-[#e3e2dc] bg-white text-zinc-800 hover:border-zinc-400'
+                                }`}
+                              >
+                                {formatarHoraAgenda(h.inicio)}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
 
-        {erros.nao_campo && <p className="text-sm text-red-600">{erros.nao_campo[0]}</p>}
-        {erros.horario && <p className="text-sm text-red-600">{erros.horario[0]}</p>}
-        {erros.cliente && <p className="text-sm text-red-600">{erros.cliente[0]}</p>}
-        {erros.tipo && <p className="text-sm text-red-600">{erros.tipo[0]}</p>}
+          <section className="space-y-4 rounded-lg border border-[#e3e2dc] bg-white p-6">
+            <div className="border-b border-[#efeee9] pb-3">
+              <p className="font-mono-num text-[11px] font-semibold uppercase tracking-wider text-brand">
+                Etapa 02 · Detalhes
+              </p>
+              <h2 className="font-display mt-0.5 text-base font-semibold text-zinc-900">
+                {vocabulario.clienteSingular} e {vocabulario.tipoSingular.toLowerCase()}
+              </h2>
+            </div>
 
-        {sucesso && (
-          <p className="rounded-md bg-green-50 px-3 py-2 text-sm font-medium text-green-700">
-            Agendamento criado com sucesso.
-          </p>
-        )}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="block text-sm">
+                <span className="mb-1.5 block text-xs font-medium text-zinc-700">
+                  {vocabulario.clienteSingular}
+                </span>
+                <select
+                  value={clienteId}
+                  onChange={(e) => setClienteId(e.target.value)}
+                  required
+                  className="ring-brand w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
+                >
+                  <option value="" disabled>
+                    {clientesQuery.isLoading
+                      ? 'Carregando...'
+                      : `Selecione ${vocabulario.clienteSingular.toLowerCase()}`}
+                  </option>
+                  {clientesAtivos.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-        <button
-          type="submit"
-          disabled={criarMutation.isPending || !horarioId}
-          className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
-        >
-          {criarMutation.isPending ? 'Agendando...' : 'Confirmar agendamento'}
-        </button>
+              <label className="block text-sm">
+                <span className="mb-1.5 block text-xs font-medium text-zinc-700">
+                  {vocabulario.tipoSingular}
+                </span>
+                <select
+                  value={tipoId}
+                  onChange={(e) => setTipoId(e.target.value)}
+                  required
+                  className="ring-brand w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
+                >
+                  <option value="" disabled>
+                    {tiposQuery.isLoading
+                      ? 'Carregando...'
+                      : `Selecione ${vocabulario.tipoSingular.toLowerCase()}`}
+                  </option>
+                  {tiposAtivos.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nome} ({t.duracao_minutos} min)
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <label className="block text-sm">
+              <span className="mb-1.5 block text-xs font-medium text-zinc-700">
+                {vocabulario.observacaoInicialLabel} (opcional)
+              </span>
+              <textarea
+                value={descricao}
+                onChange={(e) => setDescricao(e.target.value)}
+                rows={2}
+                placeholder="Notas internas ou contexto relevante antes do horário..."
+                className="ring-brand w-full rounded-md border border-zinc-300 px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400"
+              />
+            </label>
+
+            {(erros.nao_campo || erros.horario || erros.cliente || erros.tipo) && (
+              <div
+                role="alert"
+                className="space-y-1 rounded-md border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+              >
+                {erros.nao_campo && <p>{erros.nao_campo[0]}</p>}
+                {erros.horario && <p>{erros.horario[0]}</p>}
+                {erros.cliente && <p>{erros.cliente[0]}</p>}
+                {erros.tipo && <p>{erros.tipo[0]}</p>}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Resumo lateral */}
+        <div className="lg:col-span-4">
+          <div className="sticky top-20 space-y-5 rounded-lg border border-[#e3e2dc] bg-white p-5">
+            <div className="border-b border-[#efeee9] pb-4">
+              <BrandMark brand={brand} />
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <p className="font-semibold uppercase tracking-wider text-zinc-500">
+                Resumo da reserva
+              </p>
+              <ResumoLinha
+                rotulo={vocabulario.localSingular}
+                valor={localSel?.nome ?? 'Não selecionado'}
+                vazio={!localSel}
+              />
+              <ResumoLinha
+                rotulo="Data e horário"
+                valor={
+                  horarioSel && data
+                    ? `${rotuloDiaCurtoYYYYMMDD(data).diaMes} · ${formatarHoraAgenda(horarioSel.inicio)} – ${formatarHoraAgenda(horarioSel.fim)}`
+                    : 'Escolha data e horário'
+                }
+                vazio={!horarioSel}
+                mono
+              />
+              <ResumoLinha
+                rotulo={vocabulario.clienteSingular}
+                valor={clienteSel?.nome ?? 'Não selecionado'}
+                vazio={!clienteSel}
+              />
+              <ResumoLinha
+                rotulo={vocabulario.tipoSingular}
+                valor={
+                  tipoSel
+                    ? `${tipoSel.nome} (${tipoSel.duracao_minutos} min)`
+                    : 'Não selecionado'
+                }
+                vazio={!tipoSel}
+              />
+            </div>
+
+            <div className="border-t border-[#efeee9] pt-4">
+              <button
+                type="submit"
+                disabled={criarMutation.isPending || !horarioId || !clienteId || !tipoId}
+                className="bg-brand w-full rounded-md px-4 py-2.5 text-sm font-medium transition-colors disabled:opacity-45"
+              >
+                {criarMutation.isPending ? 'Reservando horário...' : 'Confirmar agendamento'}
+              </button>
+              <p className="mt-2.5 text-center text-[11px] text-zinc-500">
+                O horário será bloqueado imediatamente contra conflitos simultâneos.
+              </p>
+            </div>
+          </div>
+        </div>
       </form>
+    </div>
+  )
+}
+
+function ResumoLinha({
+  rotulo,
+  valor,
+  vazio,
+  mono = false,
+}: {
+  rotulo: string
+  valor: string
+  vazio: boolean
+  mono?: boolean
+}) {
+  return (
+    <div className="space-y-0.5">
+      <p className="text-[11px] text-zinc-500">{rotulo}</p>
+      <p
+        className={`text-xs font-medium ${vazio ? 'italic text-zinc-400' : 'text-zinc-900'} ${
+          mono && !vazio ? 'font-mono-num' : ''
+        }`}
+      >
+        {valor}
+      </p>
     </div>
   )
 }

@@ -6,6 +6,7 @@ export interface Local {
   descricao: string
   endereco: string
   ativo: boolean
+  agenda_intervalos?: boolean
   criado_em: string
   atualizado_em: string
 }

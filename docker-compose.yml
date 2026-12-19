@@ -28,9 +28,14 @@ services:
       # para o host, que so serve para acesso de fora do Docker (ex.: DBeaver).
       DATABASE_URL: postgres://agendamento:agendamento@db:5432/agendamento
       DEBUG: "True"
+      # Por seguranca, nenhum usuario padrao e criado automaticamente no boot.
+      # Crie sua conta via: docker compose exec backend python manage.py createsuperuser
+      # (ou, apenas em desenvolvimento local, defina CRIAR_USUARIO_PADRAO_DEV: "true").
       SECRET_KEY: django-insecure-docker-dev-key
       ALLOWED_HOSTS: localhost,127.0.0.1
       CORS_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+    volumes:
+      - backend_media:/app/media
     ports:
       - "8000:8000"
     depends_on:
@@ -52,3 +57,4 @@ services:
 
 volumes:
   postgres_data:
+  backend_media:

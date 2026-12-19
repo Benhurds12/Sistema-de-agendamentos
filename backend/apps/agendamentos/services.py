@@ -12,6 +12,7 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.locais.agenda import exigir_agenda_legada, travar_local
 from apps.locais.models import Local
 
 from .models import Atendimento, HorarioAgendamento, StatusAtendimento
@@ -75,6 +76,7 @@ def _janelas_diarias(
     return janelas
 
 
+@transaction.atomic
 def gerar_grade(
     *,
     local: Local,
@@ -102,6 +104,7 @@ def gerar_grade(
             {"fim": ["A data/hora final deve ser posterior a data/hora inicial."]}
         )
 
+    local = exigir_agenda_legada(local.pk)
     if not local.ativo:
         raise ValidationError({"local": ["Local inativo nao pode receber grades."]})
 
@@ -161,8 +164,7 @@ def gerar_grade(
 
     quantidade = len(horarios)
 
-    with transaction.atomic():
-        HorarioAgendamento.objects.bulk_create(horarios)
+    HorarioAgendamento.objects.bulk_create(horarios)
 
     return ResultadoGrade(
         criadas=quantidade, mensagem=f"{quantidade} grades criadas com sucesso."
@@ -177,7 +179,8 @@ def horarios_disponiveis_qs(local_id: int) -> "QuerySet[HorarioAgendamento]":
     tambem ficam de fora — sem precisar de nenhum `if` especial para "hoje".
     """
     return HorarioAgendamento.objects.filter(
-        local_id=local_id, disponivel=True, inicio__gt=timezone.now()
+        local_id=local_id, local__agenda_intervalos=False,
+        disponivel=True, inicio__gt=timezone.now()
     ).order_by("inicio")
 
 
@@ -193,6 +196,7 @@ def criar_atendimento(
     `disponivel=False` (nao um horario "livre" desatualizado), garantindo que
     nunca dois atendimentos sejam criados para o mesmo slot.
     """
+    exigir_agenda_legada(local.pk)
     try:
         horario = HorarioAgendamento.objects.select_for_update().get(pk=horario_id)
     except HorarioAgendamento.DoesNotExist:
@@ -234,6 +238,7 @@ def criar_atendimento(
     return atendimento
 
 
+@transaction.atomic
 def alterar_status(
     atendimento: Atendimento, novo_status: str, *, motivo: str = "", descricao: str = ""
 ) -> Atendimento:
@@ -247,6 +252,12 @@ def alterar_status(
     grade ainda nao passou; ve `Atendimento.pode_alterar_para`. O motivo
     do cancelamento anterior nao e apagado ao reabrir, fica como historico.
     """
+    local = travar_local(atendimento.local_id)
+    atendimento = Atendimento.objects.select_for_update().get(pk=atendimento.pk)
+    if hasattr(atendimento, "reserva_intervalo"):
+        raise ValidationError({"status": ["Gerencie este atendimento na Agenda de reservas."]})
+    if local.agenda_intervalos and novo_status == StatusAtendimento.PENDENTE:
+        raise ValidationError({"status": ["Esta unidade usa a Agenda de reservas."]})
     if novo_status == atendimento.status:
         raise ValidationError({"status": ["O atendimento ja esta neste status."]})
 
@@ -302,6 +313,8 @@ def atualizar_observacoes(
     frontend — aqui e so a garantia de que a API nunca aceita um motivo em
     um atendimento PENDENTE, por exemplo.
     """
+    if hasattr(atendimento, "reserva_intervalo"):
+        raise ValidationError({"nao_campo": ["Gerencie este atendimento na Agenda de reservas."]})
     campos = []
 
     if motivo is not None:

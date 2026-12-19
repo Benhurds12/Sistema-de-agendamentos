@@ -116,6 +116,6 @@ class Atendimento(models.Model):
         if self.status == StatusAtendimento.CANCELADO and novo_status == StatusAtendimento.PENDENTE:
             # Reabrir um cancelamento so faz sentido se ainda houver tempo
             # habil para o cliente comparecer no horario original.
-            return self.horario.inicio > timezone.now()
+            return not self.local.agenda_intervalos and self.horario.inicio > timezone.now()
 
         return True

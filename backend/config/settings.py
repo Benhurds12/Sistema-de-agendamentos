@@ -39,6 +39,10 @@ SECRET_KEY = os.getenv("SECRET_KEY", "django-insecure-chave-de-desenvolvimento")
 DEBUG = os.getenv("DEBUG", "True").lower() == "true"
 
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "localhost,127.0.0.1")
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
+if os.getenv("TRUST_PROXY_HEADERS", "false").lower() == "true":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    USE_X_FORWARDED_HOST = os.getenv("USE_X_FORWARDED_HOST", "false").lower() == "true"
 
 
 # Application definition
@@ -50,16 +54,19 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django.contrib.postgres",
     # Terceiros
     "rest_framework",
     "django_filters",
     "corsheaders",
     # Apps do projeto
     "apps.core",
+    "apps.organizacao",
     "apps.clientes",
     "apps.locais",
     "apps.tipos_atendimento",
     "apps.agendamentos",
+    "apps.reservas",
 ]
 
 MIDDLEWARE = [
@@ -105,6 +112,10 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "EXCEPTION_HANDLER": "apps.core.exceptions.tratar_excecoes",
+    "DEFAULT_THROTTLE_RATES": {
+        "portal_leitura": os.getenv("THROTTLE_PORTAL_LEITURA", "120/minute"),
+        "portal_reserva": os.getenv("THROTTLE_PORTAL_RESERVA", "20/minute"),
+    },
 }
 
 SIMPLE_JWT = {
@@ -173,6 +184,20 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.1/howto/static-files/
 
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+MEDIA_URL = "media/"
+MEDIA_ROOT = Path(os.getenv("MEDIA_ROOT") or BASE_DIR / "media")
+
+# Endurecimento automatico em producao (`DEBUG=False`), alinhado a `manage.py check --deploy`
+if not DEBUG:
+    SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "True").lower() == "true"
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "31536000"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.1/ref/settings/#default-auto-field

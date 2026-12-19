@@ -10,11 +10,15 @@ from .services import criar_atendimento
 
 class HorarioAgendamentoSerializer(serializers.ModelSerializer):
     local_nome = serializers.CharField(source="local.nome", read_only=True)
+    disponivel = serializers.SerializerMethodField()
 
     class Meta:
         model = HorarioAgendamento
         fields = ["id", "local", "local_nome", "inicio", "fim", "disponivel"]
         read_only_fields = fields
+
+    def get_disponivel(self, obj):
+        return obj.disponivel and not obj.local.agenda_intervalos
 
 
 class GerarGradeSerializer(serializers.Serializer):
@@ -42,6 +46,8 @@ class AtendimentoSerializer(serializers.ModelSerializer):
     tipo_nome = serializers.CharField(source="tipo.nome", read_only=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     transicoes_permitidas = serializers.SerializerMethodField()
+    reserva_intervalo_id = serializers.IntegerField(source="reserva_intervalo.pk", default=None, read_only=True)
+    reserva_intervalo_status = serializers.CharField(source="reserva_intervalo.status", default=None, read_only=True)
 
     class Meta:
         model = Atendimento
@@ -60,11 +66,15 @@ class AtendimentoSerializer(serializers.ModelSerializer):
             "status",
             "status_display",
             "transicoes_permitidas",
+            "reserva_intervalo_id",
+            "reserva_intervalo_status",
             "criado_em",
         ]
         read_only_fields = fields
 
     def get_transicoes_permitidas(self, obj) -> list[str]:
+        if hasattr(obj, "reserva_intervalo"):
+            return []
         return sorted(
             candidato
             for candidato in StatusAtendimento.values

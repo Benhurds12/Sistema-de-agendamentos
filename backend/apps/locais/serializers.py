@@ -12,10 +12,11 @@ class LocalSerializer(serializers.ModelSerializer):
             "descricao",
             "endereco",
             "ativo",
+            "agenda_intervalos",
             "criado_em",
             "atualizado_em",
         ]
-        read_only_fields = ["criado_em", "atualizado_em"]
+        read_only_fields = ["agenda_intervalos", "criado_em", "atualizado_em"]
 
     def validate_nome(self, value: str) -> str:
         value = value.strip()
